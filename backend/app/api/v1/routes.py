@@ -23,6 +23,7 @@ from app.services.habits import (
 from app.services.progress import lp_summary_for_member, record_lp
 from app.services.prospects import (
     ConsentRequired,
+    follow_up_allowed,
     get_prospect_for_member,
     ingest_prospect,
     list_prospects_for_member,
@@ -44,6 +45,7 @@ class ProspectIn(BaseModel):
     source: str
     consent_purpose: str | None = None
     consent_granted: bool = False
+    follow_up_granted: bool = False  # Consent Item 3; explicit opt-in only, default False
     whatsapp: str | None = None
     email: str | None = None
 
@@ -151,19 +153,26 @@ def create_app(session_factory) -> FastAPI:
 
     @app.get("/v1/prospects")
     def list_mine(member_id: str = Depends(current_member_id), db: Session = Depends(get_db)):
-        # The owner can see their own prospect's contact details (needed to act on it,
-        # e.g. a WhatsApp follow-up button). Isolation between members is unaffected:
-        # this query is already scoped to member_id, so no other member's data appears here.
-        return [{"id": p.id, "name": p.name, "source": p.source, "status": p.status,
-                 "whatsapp": p.whatsapp, "email": p.email, "created_at": p.created_at.isoformat()}
-                for p in list_prospects_for_member(db, member_id=member_id)]
+        # The owner sees their own prospects. Contact details (WhatsApp/email) are returned only
+        # while follow-up consent (Consent Item 3) is granted; otherwise they are null.
+        # Query is scoped to member_id, so no other member's data appears here.
+        out = []
+        for p in list_prospects_for_member(db, member_id=member_id):
+            allowed = follow_up_allowed(db, member_id=member_id, prospect_id=p.id)
+            out.append({"id": p.id, "name": p.name, "source": p.source, "status": p.status,
+                        "contact_allowed": allowed,
+                        "whatsapp": p.whatsapp if allowed else None,
+                        "email": p.email if allowed else None,
+                        "created_at": p.created_at.isoformat()})
+        return out
 
     @app.post("/v1/prospects", status_code=201)
     def create_mine(body: ProspectIn, member_id: str = Depends(current_member_id), db: Session = Depends(get_db)):
         try:
             p = ingest_prospect(db, owner_member_id=member_id, name=body.name, source=body.source,
                                 consent_purpose=body.consent_purpose, consent_granted=body.consent_granted,
-                                whatsapp=body.whatsapp, email=body.email)
+                                whatsapp=body.whatsapp, email=body.email,
+                                follow_up_granted=body.follow_up_granted)
         except ConsentRequired:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "consent is required to store a prospect")
         return {"id": p.id, "name": p.name, "status": p.status}

@@ -256,3 +256,28 @@ def test_gep_eligibility_uses_three_new_videos_rule(client):
     r = client.get("/v1/gep/eligibility", headers=andi).json()
     assert r["rule"] == "3_new_completed_videos_per_cycle"
     assert r["required_total"] == 3 and r["eligible"] is False
+
+
+def test_contact_hidden_without_follow_up_consent(client):
+    """Consent Item 3: contact details are returned only when follow-up consent is granted."""
+    andi = login(client, "andi@example.test", "andi-pass-123")
+    client.post("/v1/prospects", headers=andi, json={
+        "name": "Rina", "source": "referral", "consent_purpose": "matching_customer", "consent_granted": True,
+        "whatsapp": "081234500002", "email": "rina@example.test"})
+    rows = client.get("/v1/prospects", headers=andi).json()
+    rina = next(r for r in rows if r["name"] == "Rina")
+    assert rina["contact_allowed"] is False
+    assert rina["whatsapp"] is None
+    assert rina["email"] is None
+    assert "081234500002" not in str(rows)
+
+
+def test_contact_shown_when_follow_up_explicitly_granted(client):
+    andi = login(client, "andi@example.test", "andi-pass-123")
+    client.post("/v1/prospects", headers=andi, json={
+        "name": "Dewi", "source": "referral", "consent_purpose": "matching_customer", "consent_granted": True,
+        "follow_up_granted": True, "whatsapp": "081234500003", "email": "dewi@example.test"})
+    rows = client.get("/v1/prospects", headers=andi).json()
+    dewi = next(r for r in rows if r["name"] == "Dewi")
+    assert dewi["contact_allowed"] is True
+    assert dewi["whatsapp"] == "081234500003"
